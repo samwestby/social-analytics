@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Social Analytics</title>
+<style>
+:root{color-scheme:dark;--bg:#13161e;--panel:#1c202a;--line:#343b4a;--text:#f3f5fb;--muted:#aab4c8;--accent:#c3f087}
+@media(prefers-color-scheme:light){:root{color-scheme:light;--bg:#f4f5f7;--panel:#fff;--line:#d8dce5;--text:#171d29;--muted:#535e72;--accent:#c3f087}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px system-ui,sans-serif}main{max-width:1160px;margin:auto;padding:38px 22px}
+header,.line,.filters{display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap}
+h1,h2,p{margin:0}h1{font-size:clamp(30px,5vw,49px);letter-spacing:-.045em}h2{font-size:20px}
+.caption,small{color:var(--muted)}.caption{margin-top:7px}section{margin-top:26px}
+.panel,.tile{background:var(--panel);border:1px solid var(--line);border-radius:14px}.panel{padding:18px}
+button,input,select{font:inherit;padding:8px 12px;border:1px solid var(--line);border-radius:8px;color:var(--text);background:var(--panel)}
+button{cursor:pointer}button.primary{font-weight:700;background:var(--accent);color:#182011;border-color:transparent}button:disabled{opacity:.55;cursor:wait}
+.scroll{overflow:auto}table{width:100%;border-collapse:collapse;margin-top:10px;text-align:left;font-variant-numeric:tabular-nums}th,td{padding:12px 8px;min-width:106px}th{color:var(--muted);font-size:12px;font-weight:650}td{border-top:1px solid var(--line)}td:first-child{min-width:155px}small{display:block;margin-top:3px}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:10px;margin-top:12px}.tile{padding:12px}.tile strong{display:block;margin-bottom:4px}a{color:inherit;text-underline-offset:3px}
+#notice{color:var(--muted);min-height:22px;margin-top:12px}
+</style>
+<main>
+<header><div><h1>Social Analytics</h1><p class="caption" id="mode">Personal dashboard</p></div><button class="primary" id="sync">Sync now</button></header>
+<p id="notice" role="status"></p>
+<section class="panel">
+  <div class="line"><div><h2>Audience</h2><p class="caption" id="dates"></p></div>
+  <label>Range <select id="range"><option value="7">7 days</option><option value="30">30 days</option><option value="90">90 days</option><option value="365">365 days</option></select></label></div>
+  <div class="scroll"><table><thead><tr><th>Account</th><th>Latest count</th><th>Yesterday</th><th>Selected range</th><th>Prior range</th></tr></thead><tbody id="audience"></tbody></table></div>
+</section>
+<section><h2>Connections</h2><div class="tiles" id="connections"></div></section>
+<section class="panel">
+  <div class="line"><h2>Recent content</h2><div class="filters"><select id="platform" aria-label="Platform"><option value="">All platforms</option></select><input type="search" id="search" placeholder="Search posts" aria-label="Search posts"></div></div>
+  <div class="scroll"><table><thead><tr><th>Post</th><th>Platform</th><th>Published</th><th>Lifetime metrics</th></tr></thead><tbody id="content"></tbody></table></div>
+</section>
+<section class="panel">
+  <h2>Older posts gaining views</h2>
+  <div class="scroll"><table><thead><tr><th>Post</th><th>Platform</th><th>Views gained</th><th>Observed between</th></tr></thead><tbody id="older"></tbody></table></div>
+</section>
+<section class="panel">
+  <h2>Older YouTube videos with views</h2>
+  <p class="caption">Latest available YouTube daily report (Pacific time).</p>
+  <div class="scroll"><table><thead><tr><th>Video</th><th>Report date</th><th>Views</th></tr></thead><tbody id="youtube-older"></tbody></table></div>
+</section>
+</main>
+<script>
+const el = id => document.getElementById(id);
+const names = {youtube:"YouTube", instagram:"Instagram", facebook:"Facebook", tiktok:"TikTok", beehiiv:"beehiiv"};
+const format = new Intl.NumberFormat();
+const count = value => value == null ? "—" : format.format(value);
+const change = value => value == null ? "Pending" : (value > 0 ? "+" : "") + count(value);
+const when = value => value ? new Date(value).toLocaleString() : "—";
+function add(parent, tag, value) {
+  const node = document.createElement(tag);
+  node.textContent = value;
+  parent.append(node);
+  return node;
+}
+function empty(table, message, width) {
+  const cell = add(add(table, "tr", ""), "td", message);
+  cell.colSpan = width;
+}
+async function get(url) {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error("The local service could not load data.");
+  return response.json();
+}
+async function refreshContent() {
+  const params = new URLSearchParams({q:el("search").value});
+  if (el("platform").value) params.set("platform", el("platform").value);
+  const content = await get("/api/content?" + params);
+  const rows = el("content");
+  rows.replaceChildren();
+  if (!content.length) empty(rows, "No posts found.", 4);
+  for (const item of content) {
+    const row = add(rows, "tr", "");
+    const cell = add(row, "td", "");
+    let url;
+    try { url = new URL(item.url); } catch {}
+    if (url?.protocol === "https:") {
+      const link = add(cell, "a", item.title);
+      link.href = url.href;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+    } else add(cell, "span", item.title);
+    if (item.boosted === 1) add(cell, "small", "Boosted");
+    add(row, "td", names[item.platform]);
+    add(row, "td", item.published ? new Date(item.published).toLocaleDateString() : "—");
+    add(row, "td", Object.entries(item.metrics).map(([k,v]) => k.replaceAll("_"," ") + " " + count(v)).join(" · ") || "Unavailable");
+  }
+}
+async function refresh() {
+  try {
+    const [status, overview, older, youtubeOlder] = await Promise.all([
+      get("/api/status"), get("/api/overview?days=" + el("range").value), get("/api/older-activity"),
+      get("/api/youtube/older-activity")
+    ]);
+    const youtubeRows = el("youtube-older");
+    youtubeRows.replaceChildren();
+    if (!youtubeOlder.length) empty(youtubeRows, "No older videos with reported views on the latest report date.", 3);
+    for (const item of youtubeOlder) {
+      const row = add(youtubeRows,"tr","");
+      add(row,"td",item.title);
+      add(row,"td",item.day);
+      add(row,"td",count(item.views));
+    }
+    const olderRows = el("older");
+    olderRows.replaceChildren();
+    if (!older.length) empty(olderRows, "Waiting for repeated observations on posts over 30 days old.", 4);
+    for (const item of older) {
+      const row = add(olderRows,"tr","");
+      add(row,"td",item.title);
+      add(row,"td",names[item.platform]);
+      add(row,"td",change(item.views));
+      add(row,"td",when(item.previous) + " – " + when(item.observed));
+    }
+    el("mode").textContent = status.demo ? "Sample data" : "Personal dashboard";
+    el("dates").textContent = overview.from + " through " + overview.until;
+    el("notice").textContent = status.busy ? "Collecting data…" : status.backup_error ? "The local backup failed." : "";
+    el("sync").disabled = status.busy;
+    const tiles = el("connections");
+    tiles.replaceChildren();
+    for (const item of status.platforms) {
+      const tile = add(tiles,"div","");
+      tile.className = "tile";
+      add(tile,"strong",names[item.platform]);
+      const states = {ok:"Synced", partial:"Synced with gaps", error:"Sync failed"};
+      add(tile,"span",!item.configured ? "Setup needed" : states[item.last?.status] || "Waiting for first sync");
+      if (item.success) add(tile,"small","Last sync " + when(item.success.finished));
+      if (item.last?.detail && !status.demo) add(tile,"small",item.last.detail);
+    }
+    const rows = el("audience");
+    rows.replaceChildren();
+    if (!overview.accounts.length) empty(rows, "Add your account credentials to .env to start collecting.", 5);
+    for (const a of overview.accounts) {
+      const row = add(rows,"tr","");
+      const name = add(row,"td",a.name);
+      add(name,"small",names[a.platform] + " · " + a.basis);
+      const latest = add(row,"td",count(a.latest?.audience));
+      if (a.latest?.date) add(latest,"small",when(a.latest.date));
+      add(row,"td",change(a.yesterday));
+      for (const period of [a.current, a.previous]) {
+        const cell = add(row,"td",change(period.total));
+        if (period.days < overview.days) add(cell,"small",period.days + " of " + overview.days + " days");
+      }
+    }
+    await refreshContent();
+  } catch (error) { el("notice").textContent = error.message; }
+}
+for (const [key,name] of Object.entries(names)) add(el("platform"),"option",name).value = key;
+el("range").addEventListener("change",refresh);
+el("platform").addEventListener("change",refresh);
+let debounce;
+el("search").addEventListener("input",() => { clearTimeout(debounce); debounce = setTimeout(refresh,250); });
+el("sync").addEventListener("click",async () => {
+  el("sync").disabled = true;
+  try {
+    const response = await fetch("/api/sync",{method:"POST",headers:{"X-Analytics-Local":"1"}});
+    if (!response.ok) throw new Error("Sync request failed.");
+    await refresh();
+  } catch { el("notice").textContent = "Could not start the sync."; el("sync").disabled = false; }
+});
+refresh();
+setInterval(refresh,12000);
+</script>
+</html>

@@ -1,0 +1,1 @@
+"""Local social analytics collector."""

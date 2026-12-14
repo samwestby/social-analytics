@@ -7,4 +7,5 @@ __pycache__/
 data/
 *.sqlite*
 client_secret*.json
+TODO.md
 
